@@ -37,6 +37,7 @@ DRAWING. Each shape is {"d":"SVG path data","f":"#hex" or ["#top","#bottom"] or 
 "shotArt" is the projectile (or the minion), on a 40x40 canvas, centred on 20,20, pointing RIGHT, filling it. For beam or melee draw an impact mark.
 
 MECHANICS. shot: flies straight. lob: arcs and explodes where aimed. beam: instant piercing ray. melee: swing, spread is the arc, range is the reach (70-220). minion: launches little helpers that chase enemies.
+Guns are perfectly accurate: a shot weapon with blast 0, or any beam, always gets spread 0 and full range, and count puts its shots side by side. Give weapons funny flaws other than bad aim. Only explosives, throwables and minions may scatter.
 Normal ranges, extremes only when the idea deserves it: damage 4-60 (max 5000), rate 1-12 shots/s (0.2-25), count 1-8 (max 36), spread 0-40 (max 360), speed 300-900 (80-1600), range 300-900 (max 1600), size 8-20 (max 90), pierce 0-3 (max 50), bounce 0-3 (max 12), blast radius 0-90 (max 260), mag 6-40 (1-500), reload 0.6-3 (max 8).
 An ordinary pistol does about 60 damage per second. Truly godlike ideas may do 3000, but give them a funny drawback such as huge recoil, a tiny magazine or a long reload. Use 0 to 3 effects.`;
 }
@@ -72,6 +73,9 @@ function cleanWeapon(r, idea, by) {
     sound: { wave: ['sine', 'square', 'sawtooth', 'triangle'].includes(so.wave) ? so.wave : 'square', from: clamp(so.from, 30, 4000, 500), to: clamp(so.to, 30, 4000, 90), len: clamp(so.len, .04, .8, .15), noise: clamp(so.noise, 0, 1, .4) },
   };
   if (mode === 'melee') { w.range = clamp(w.range, 60, 260); w.spread = Math.max(70, w.spread); w.count = 1; }
+  // Guns and beams are perfectly accurate and reach the whole arena. Explosives, throwables and helpers keep their wobble.
+  w.exact = mode === 'beam' || (mode === 'shot' && !w.blast);
+  if (w.exact) { w.spread = 0; w.range = 1600; }
   if (mode === 'lob') w.blast = Math.max(40, w.blast);
   return w;
 }

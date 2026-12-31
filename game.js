@@ -29,7 +29,7 @@ function equip(w) {
   cur = w; swing = null; beam = null; drawArt($('big'), w.art);
   $('wname').textContent = w.name; $('wtag').textContent = w.tagline;
   const d = dps(w), fmt = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : Math.round(n) + '';
-  const rows = [['Damage', Math.log10(d) / 4.2, fmt(d) + '/s'], ['Fire rate', w.rate / 14, w.rate.toFixed(1) + '/s'], ['Reach', w.range / 1000, fmt(w.range)], ['Magazine', Math.log10(w.mag) / 2.3, w.mag + ''], ['Pays', payout(w) / 3, '×' + payout(w)]];
+  const rows = [['Damage', Math.log10(d) / 4.2, fmt(d) + '/s'], ['Fire rate', w.rate / 14, w.rate.toFixed(1) + '/s'], ['Reach', w.range / 1000, w.exact ? 'All' : fmt(w.range)], ['Magazine', Math.log10(w.mag) / 2.3, w.mag + ''], ['Pays', payout(w) / 3, '×' + payout(w)]];
   $('stats').replaceChildren(...rows.map(([n, v, t]) => {
     const r = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd'), i = document.createElement('i'), s = document.createElement('span');
     dt.textContent = n; s.textContent = t; i.style.width = clamp(v, .03, 1) * 100 + '%'; dd.append(i); r.append(dt, dd, s); return r;
@@ -173,35 +173,59 @@ function ouch(d) { if (P.inv > 0 || P.shield > 0) return; P.hp -= d; P.inv = .55
 /* ---------- shooting ---------- */
 const WL = .35; // art pixels to arena units
 const gunScale = w => WL * w.scale;
+// Turns the gun so the line of its barrel, not the player's hand, passes through the cursor.
+function gunAngle(w) {
+  if (w.mode === 'melee') return P.aim;
+  const k = gunScale(w), f = Math.cos(P.aim) < 0 ? -1 : 1, along = 14 + (w.muzzle[0] - w.grip[0]) * k, side = (w.muzzle[1] - w.grip[1]) * k * f;
+  return P.aim - Math.asin(clamp(side / Math.max(Math.hypot(ptr.x - P.x, ptr.y - P.y - 6), Math.hypot(along, side), 1), -1, 1));
+}
 function muzzleAt(w, a) {
-  const k = gunScale(w), f = Math.cos(a) < 0 ? -1 : 1, dx = (w.muzzle[0] - w.grip[0]) * k, dy = (w.muzzle[1] - w.grip[1]) * k * f;
+  const k = gunScale(w), f = Math.cos(P.aim) < 0 ? -1 : 1, dx = (w.muzzle[0] - w.grip[0]) * k, dy = (w.muzzle[1] - w.grip[1]) * k * f;
   return { x: P.x + Math.cos(a) * (14 + dx) - Math.sin(a) * dy, y: P.y + 6 + Math.sin(a) * (14 + dx) + Math.cos(a) * dy };
 }
-function shoot(w, x, y, a, aimD) {
+// Sideways offset of shot i, so several shots fly side by side with no gap an enemy could stand in.
+const lane = (w, i) => w.exact && w.count > 1 ? (i - (w.count - 1) / 2) * Math.min(w.size * 1.1, 14, 110 / (w.count - 1)) : 0;
+function shoot(w, x, y, a, aimD, from) {
   const wide = w.spread * Math.PI / 180;
   for (let i = 0; i < w.count; i++) {
-    const q = a + (w.count > 1 ? (i / (w.count - (wide > 6 ? 0 : 1)) - .5) * wide : (Math.random() - .5) * wide), v = w.speed * rnd(.95, 1.05);
+    const q = a + (w.count > 1 ? (i / (w.count - (wide > 6 ? 0 : 1)) - .5) * wide : (Math.random() - .5) * wide), v = w.speed * (w.exact ? 1 : rnd(.95, 1.05)), o = lane(w, i), ox = -Math.sin(a) * o, oy = Math.cos(a) * o;
     if (w.mode === 'minion') { pals.push({ x, y, a: q, w, t: 3 + w.range / 250, cd: 0, r: w.size }); cap(pals, 40); continue; }
     const len = w.mode === 'lob' ? clamp(aimD, 60, w.range) : w.range;
-    shots.push({ x, y, vx: Math.cos(q) * v, vy: Math.sin(q) * v, w, life: len / v, full: len / v, pierce: w.pierce, bounce: w.bounce, r: w.size, d: w.damage, seen: new Set() });
+    const b = { x: x + ox, y: y + oy, vx: Math.cos(q) * v, vy: Math.sin(q) * v, w, life: len / v, full: len / v, pierce: w.pierce, bounce: w.bounce, r: w.size, d: w.damage, seen: new Set() };
+    if (from && w.mode === 'shot') strike(b, from.x + ox, from.y + oy); // anything between the player and the muzzle is hit too
+    if (!b.dead) shots.push(b);
   }
   cap(shots, 450);
+}
+const gapTo = (e, x, y, x2, y2) => { const dx = x2 - x, dy = y2 - y, t = clamp(((e.x - x) * dx + (e.y - y) * dy) / (dx * dx + dy * dy || 1), 0, 1); return [Math.hypot(x + dx * t - e.x, y + dy * t - e.y), t]; };
+// Checks the whole path from x,y to the shot, nearest enemy first, so fast shots cannot skip over anyone.
+function strike(b, x, y) {
+  const w = b.w, hits = [];
+  for (const e of foes) if (!b.seen.has(e) && e.hp > 0) { const [d, t] = gapTo(e, x, y, b.x, b.y); if (d < e.r + b.r * .7) hits.push([t, e]); }
+  hits.sort((p, q) => p[0] - q[0]); const x2 = b.x, y2 = b.y;
+  for (const [t, e] of hits) {
+    if (e.hp <= 0) continue; b.seen.add(e); const hx = x + (x2 - x) * t, hy = y + (y2 - y) * t, a = Math.atan2(b.vy, b.vx);
+    if (w.blast > 0) boom(hx, hy, w.blast, b.d, w); else { damage(e, b.d, w, a); burst(hx, hy, w.color, 3, 130); }
+    const sp = w.effects.find(f => f.k === 'split'); if (sp && !b.kid && shots.length < 300) { const n = 2 + Math.floor(sp.p / 2.5); for (let i = 0; i < n; i++) { const q = a + (i / (n - 1) - .5) * 2.2, v = w.speed * .8; shots.push({ x: hx, y: hy, vx: Math.cos(q) * v, vy: Math.sin(q) * v, w, life: .5, full: .5, pierce: 0, bounce: 0, r: b.r * .6, d: b.d * .4, kid: true, seen: new Set([e]) }); } }
+    if (b.pierce-- <= 0) { b.dead = true; return; }
+  }
 }
 function trigger(w, a, free) {
   const m = muzzleAt(w, a), aimD = Math.max(60, Math.hypot(ptr.x - m.x, ptr.y - m.y)); snd(w.sound);
   if (!free) { P.vx -= Math.cos(a) * w.recoil * 45; P.vy -= Math.sin(a) * w.recoil * 45; if (w.recoil > 5) shake = Math.min(10, shake + w.recoil * .6); kick = 1; }
   if (w.mode === 'melee') {
     const arc = w.spread * Math.PI / 180; swing = { t: 0, len: Math.min(.28, .85 / w.rate), arc, dir: swing?.dir === 1 ? -1 : 1 };
-    for (const e of foes) { const q = Math.atan2(e.y - P.y, e.x - P.x), da = Math.abs(Math.atan2(Math.sin(q - a), Math.cos(q - a))); if (dist(e, P) < w.range + e.r && da < arc / 2 + .15) { damage(e, w.damage, w, q); if (w.blast > 20) boom(e.x, e.y, w.blast, w.damage * .4, w); } }
+    for (const e of foes) { const q = Math.atan2(e.y - P.y, e.x - P.x), da = Math.abs(Math.atan2(Math.sin(q - a), Math.cos(q - a))); if (dist(e, P) < w.range + e.r && da < arc / 2 + Math.asin(Math.min(1, e.r / Math.max(1, dist(e, P))))) { damage(e, w.damage, w, q); if (w.blast > 20) boom(e.x, e.y, w.blast, w.damage * .4, w); } }
     for (const b of darts) if (dist(b, P) < w.range) b.t = 0;
   } else if (w.mode === 'beam') {
-    const list = []; for (let i = 0; i < w.count; i++) list.push(a + (w.count > 1 ? (i / (w.count - 1) - .5) * w.spread * Math.PI / 180 : 0));
-    for (const q of list) {
-      for (const e of [...foes]) { const dx = e.x - m.x, dy = e.y - m.y, al = dx * Math.cos(q) + dy * Math.sin(q), off = Math.abs(-dx * Math.sin(q) + dy * Math.cos(q)); if (al > -10 && al < w.range + e.r && off < e.r + w.size / 2) damage(e, w.damage, w, q); }
-      if (w.blast > 20) boom(m.x + Math.cos(q) * w.range * .9, m.y + Math.sin(q) * w.range * .9, w.blast, w.damage * .5, w);
-      zones.push({ k: 'beam', x: m.x, y: m.y, a: q, len: w.range, w: w.size, t: Math.max(.08, Math.min(.18, 1 / w.rate)), c: w.color, c2: w.color2 });
+    const far = Math.min(w.range, aimD), c = Math.cos(a), n = Math.sin(a);
+    for (let i = 0; i < w.count; i++) {
+      const o = lane(w, i), x = m.x - n * o, y = m.y + c * o, x2 = x + c * w.range, y2 = y + n * w.range;
+      for (const e of [...foes]) if (Math.min(gapTo(e, P.x - n * o, P.y + 6 + c * o, x, y)[0], gapTo(e, x, y, x2, y2)[0]) < e.r + w.size / 2) damage(e, w.damage, w, a);
+      if (w.blast > 20) boom(x + c * far, y + n * far, w.blast, w.damage * .5, w);
+      zones.push({ k: 'beam', x, y, a, len: w.range, w: w.size, t: Math.max(.08, Math.min(.18, 1 / w.rate)), c: w.color, c2: w.color2 });
     }
-  } else { shoot(w, m.x, m.y, a, aimD); zones.push({ k: 'flash', x: m.x, y: m.y, r: 10 + w.size * .5, t: .05, c: w.color }); }
+  } else { shoot(w, m.x, m.y, a, aimD, { x: P.x, y: P.y + 6 }); zones.push({ k: 'flash', x: m.x, y: m.y, r: 10 + w.size * .5, t: .05, c: w.color }); }
 }
 let kick = 0;
 function useAbility() {
@@ -257,14 +281,14 @@ function update(dt) {
   P.x = clamp(P.x + P.vx * dt, 24, VW - 24); P.y = clamp(P.y + P.vy * dt, 52, VH - 30); P.walk += Math.hypot(P.vx, P.vy) * dt * .06; P.inv -= dt; P.shield -= dt; kick = Math.max(0, kick - dt * 9);
 
   let firing = ptr.down;
-  if (stickR) { const l = Math.hypot(stickR.dx, stickR.dy); if (l > 8) { P.aim = Math.atan2(stickR.dy, stickR.dx); ptr.x = P.x + Math.cos(P.aim) * l * 6; ptr.y = P.y + Math.sin(P.aim) * l * 6; } else { const e = nearest(P); if (e) { ptr.x = e.x; ptr.y = e.y; } } firing = true; }
+  if (stickR) { const l = Math.hypot(stickR.dx, stickR.dy); if (l > 8) { P.aim = Math.atan2(stickR.dy, stickR.dx); ptr.x = P.x + Math.cos(P.aim) * l * 6; ptr.y = P.y + 6 + Math.sin(P.aim) * l * 6; } else { const e = nearest(P); if (e) { ptr.x = e.x; ptr.y = e.y; } } firing = true; }
   if (D('KeyJ') || (!ptr.mouse && !stickR)) { const e = nearest(P); if (e) { ptr.x = e.x; ptr.y = e.y; } firing ||= D('KeyJ'); }
   P.aim = Math.atan2(ptr.y - P.y - 6, ptr.x - P.x);
 
   const w = cur, s = rt(w); for (const [, q] of live) { q.cd -= dt; q.ab = Math.max(0, q.ab - dt); if (q.rel > 0) { q.rel -= dt; if (q.rel <= 0) { q.rel = 0; q.full = true; } } if (q.full) { q.full = false; q.ammo = Infinity; } }
   if (s.ammo === Infinity) s.ammo = w.mag;
   if (s.ammo <= 0 && !s.rel) s.rel = w.reload;
-  if (firing && !s.rel && s.cd <= 0 && s.ammo > 0) { s.cd = 1 / w.rate; s.ammo--; trigger(w, P.aim); }
+  if (firing && !s.rel && s.cd <= 0 && s.ammo > 0) { s.cd = 1 / w.rate; s.ammo--; trigger(w, gunAngle(w)); }
   if (barrage > 0) { const n = Math.floor(barrage / .08); barrage -= dt; if (Math.floor(barrage / .08) !== n) { const a = clock * 9; if (w.mode === 'melee' || w.mode === 'beam') { for (let i = 0; i < 3; i++) shoot({ ...w, mode: 'shot', count: 1, speed: 600, range: 500 }, P.x, P.y, a + i * T / 3, 300); } else for (let i = 0; i < 3; i++) shoot({ ...w, count: 1 }, P.x, P.y, a + i * T / 3, 250); } }
   if (swing && (swing.t += dt) > swing.len + .1) swing = null;
 
@@ -294,16 +318,12 @@ function update(dt) {
   // shots
   for (const b of shots) {
     const w = b.w; b.life -= dt; if (b.life <= 0) { if (w.blast > 0) boom(b.x, b.y, w.blast, b.d, w); b.dead = true; continue; }
-    if (w.homing && w.mode !== 'lob') { const e = nearest(b, 420); if (e) { const v = Math.hypot(b.vx, b.vy), a = Math.atan2(b.vy, b.vx), q = Math.atan2(e.y - b.y, e.x - b.x), da = Math.atan2(Math.sin(q - a), Math.cos(q - a)), n = a + clamp(da, -w.homing * dt, w.homing * dt); b.vx = Math.cos(n) * v; b.vy = Math.sin(n) * v; } }
-    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (w.homing && w.mode !== 'lob') { let e = null, best = 420; const h = Math.atan2(b.vy, b.vx); for (const o of foes) if (o.hp > 0 && !b.seen.has(o)) { const t = Math.atan2(o.y - b.y, o.x - b.x) - h, c = dist(o, b) * (1 + 3 * Math.abs(Math.atan2(Math.sin(t), Math.cos(t)))); if (c < best) { best = c; e = o; } } if (e) { const v = Math.hypot(b.vx, b.vy), a = Math.atan2(b.vy, b.vx), q = Math.atan2(e.y - b.y, e.x - b.x), da = Math.atan2(Math.sin(q - a), Math.cos(q - a)), n = a + clamp(da, -w.homing * dt, w.homing * dt); b.vx = Math.cos(n) * v; b.vy = Math.sin(n) * v; } }
+    const x0 = b.x, y0 = b.y; b.x += b.vx * dt; b.y += b.vy * dt;
     if (w.mode === 'lob') continue;
+    strike(b, x0, y0); if (b.dead) continue;
     if (b.x < 0 || b.x > VW || b.y < 0 || b.y > VH) { if (b.bounce-- > 0) { if (b.x < 0 || b.x > VW) b.vx *= -1; if (b.y < 0 || b.y > VH) b.vy *= -1; b.x = clamp(b.x, 0, VW); b.y = clamp(b.y, 0, VH); b.seen.clear(); } else if (b.x < -60 || b.x > VW + 60 || b.y < -60 || b.y > VH + 60) b.dead = true; }
     const pull = w.effects.find(e => e.k === 'pull'); if (pull) for (const e of foes) { const q = dist(e, b); if (q < 110 && q > 5) { e.x += (b.x - e.x) / q * pull.p * 16 * dt; e.y += (b.y - e.y) / q * pull.p * 16 * dt; } }
-    for (const e of foes) if (!b.seen.has(e) && e.hp > 0 && Math.hypot(e.x - b.x, e.y - b.y) < e.r + b.r * .7) {
-      b.seen.add(e); const a = Math.atan2(b.vy, b.vx); if (w.blast > 0) boom(b.x, b.y, w.blast, b.d, w); else { damage(e, b.d, w, a); burst(b.x, b.y, w.color, 3, 130); }
-      const sp = w.effects.find(e => e.k === 'split'); if (sp && !b.kid && shots.length < 300) { const n = 2 + Math.floor(sp.p / 2.5); for (let i = 0; i < n; i++) { const q = a + (i / (n - 1) - .5) * 2.2, v = w.speed * .8; shots.push({ x: b.x, y: b.y, vx: Math.cos(q) * v, vy: Math.sin(q) * v, w, life: .5, full: .5, pierce: 0, bounce: 0, r: b.r * .6, d: b.d * .4, kid: true, seen: new Set([e]) }); } }
-      if (b.pierce-- <= 0) { b.dead = true; break; }
-    }
   }
   for (const m of pals) {
     m.t -= dt; m.cd -= dt; const e = nearest(m), a = e ? Math.atan2(e.y - m.y, e.x - m.x) : m.a, v = Math.min(420, m.w.speed * .6); m.a += clamp(Math.atan2(Math.sin(a - m.a), Math.cos(a - m.a)), -7 * dt, 7 * dt); m.x += Math.cos(m.a) * v * dt; m.y += Math.sin(m.a) * v * dt;
@@ -343,7 +363,7 @@ function paintFloor() {
   const n = Math.ceil(VW / 44); for (let i = 0; i < n; i++) { const w = VW / n; c.fillStyle = '#0a5f5b55'; c.beginPath(); c.arc((i + .5) * w, 26, w / 2, 0, Math.PI); c.fill(); c.fillStyle = i % 2 ? '#fff4d6' : '#d9392b'; c.beginPath(); c.moveTo(i * w, 0); c.lineTo(i * w, 18); c.arc((i + .5) * w, 18, w / 2, Math.PI, 0, true); c.lineTo((i + 1) * w, 0); c.fill(); }
 }
 function drawGun() {
-  const w = cur, k = gunScale(w), f = Math.cos(P.aim) < 0 ? -1 : 1; let a = P.aim;
+  const w = cur, k = gunScale(w), f = Math.cos(P.aim) < 0 ? -1 : 1; let a = gunAngle(w);
   if (swing) { const q = Math.min(1, swing.t / swing.len); a += swing.dir * f * (q - .5) * swing.arc; }
   g.save(); g.translate(P.x, P.y + 6); g.rotate(a); g.translate(14 - kick * (3 + w.recoil * .8), 0); g.scale(k, k * f); g.drawImage(sprite(w), -w.grip[0], -w.grip[1], 320, 160); g.restore();
   g.save(); g.translate(P.x, P.y + 6); g.rotate(a); circ(g, 14 - kick * 3, 0, 5.5, '#ffcf9f', 2.5); g.restore();

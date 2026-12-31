@@ -69,3 +69,4 @@ aside{padding:14px 16px}label{font-size:20px}
 #rack span{overflow-wrap:anywhere}
 .menu #ammo,.menu #ability,.menu #banner,.menu #hpbox,.menu #wave,.menu #score,.over #banner{display:none}
 claude-share{align-self:flex-start;--claude-color:#fff;--claude-background:#8f1a14}
+#ammo,#hpbox,.play #ability{opacity:.8}
