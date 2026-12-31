@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Randumb Gun Game</title>
+<meta name="claude:search" content="A fairground arena shooter where you type any weapon you can think of, in up to 20 words, and Claude invents it: name, stats, special move, sound and its own drawing. Fight waves of rubber ducks, tin cans, teddy bears and balloons, and collect as many weapons as you like in the rack. Bright teal and tomato red carnival look. Also: AI weapon generator, wave survival, top-down shooter.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Rubik:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="arena" aria-label="Arena">
+    <canvas id="game" tabindex="0" aria-label="Game arena"></canvas>
+    <div id="hud">
+      <div id="hpbox"><i id="hpbar"></i><span id="hptext">100</span></div>
+      <span id="wave">Wave 1</span><span id="score">0</span>
+      <button id="mute" type="button" aria-pressed="false">Sound on</button>
+      <button id="pause" type="button">Pause</button>
+    </div>
+    <p id="banner" aria-live="polite"></p>
+    <button id="ability" type="button"><span id="abname">Special</span><i id="abfill"></i></button>
+    <div id="ammo"></div>
+    <div id="cover">
+      <h1 id="ctitle">Randumb Gun Game</h1>
+      <p id="ctext">Type any weapon. Claude builds it. Defend yourself from the prizes.</p>
+      <button id="play" type="button">Play</button>
+      <p id="keys">WASD to move, mouse to aim and fire, Space for the special, Q and E to swap, R to reload, T to type a new weapon. On touch, drag left to move and right to shoot.</p>
+    </div>
+  </section>
+  <aside>
+    <form id="forge">
+      <label for="idea">Type any weapon</label>
+      <textarea id="idea" rows="2" maxlength="400" placeholder="Requiem" autocomplete="off" spellcheck="false"></textarea>
+      <div class="row"><span id="count">0 of 20 words</span><button id="dice" type="button">Surprise me</button><button id="go" type="submit">Build it</button></div>
+      <p id="status" role="status"></p>
+      <button id="fallback" type="button" hidden>Use the parts bin instead</button>
+    </form>
+    <section id="card" aria-label="Weapon in hand">
+      <canvas id="big" width="960" height="480"></canvas>
+      <div id="info">
+        <h2 id="wname"></h2><p id="wtag"></p>
+        <dl id="stats"></dl><p id="wspec"></p>
+        <p id="wfrom"></p>
+      </div>
+    </section>
+    <section id="shelf">
+      <div class="row"><h3 id="racktitle">Your rack</h3><button id="undo" type="button" hidden>Undo scrap</button><button id="scrap" type="button">Scrap this one</button></div>
+      <div id="rack"></div>
+    </section>
+    <claude-share></claude-share>
+  </aside>
+</main>
+<script src="weapons.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
