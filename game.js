@@ -64,7 +64,10 @@ async function build(idea) {
   } catch (e) {
     if (job !== me) return;
     equip(cur); failedIdea = idea; $('fallback').hidden = false;
-    say({ no_ai: 'Claude isn\'t reachable here. Open the game on claude.ai while signed in, or use the simple parts bin.', not_granted: 'This page needs your permission to ask Claude. Press Build it to try again.', rate_limited: 'You\'ve hit your Claude usage limit for now. Try again later.', bad_answer: 'That one fell apart on the bench. Press Build it to try again.' }[e?.code] || 'Claude didn\'t answer. Press Build it to try again.');
+    say({ no_ai: 'Claude isn\'t reachable here. Open the game on claude.ai while signed in, or use the simple parts bin.', not_granted: 'This page needs your permission to ask Claude. Press Build it to try again.', rate_limited: 'You\'ve hit your Claude usage limit for now. Try again later.', bad_answer: 'Claude\'s answer came back broken. The name is fine, so press Build it to try again.',
+      refused: 'Claude won\'t build that one. Trying again won\'t help, but different wording might.', empty_completion: 'Claude came back with nothing. Try wording it a little differently.',
+      session_expired: 'You\'ve been signed out. Sign in to claude.ai again, then press Build it.', sampling_disabled: 'Claude isn\'t available for this account, so only the parts bin works here.',
+    }[e?.code] || `The connection to Claude failed (${e?.code || 'unknown'}). The name is fine, so press Build it to try again.`);
   } finally { clearInterval(timer); if (job === me) { job = null; $('go').textContent = 'Build it'; } }
 }
 $('forge').onsubmit = e => {
