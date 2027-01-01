@@ -13,23 +13,32 @@ try {
   best = +localStorage.getItem('randumb-best') || 0;
 } catch { /* storage unavailable: play on without it */ }
 const saveRack = () => { try { localStorage.setItem(KEY, JSON.stringify(rack)); storeOk = true; } catch { storeOk = false; } };
-const all = () => [...rack, ...STARTERS];
+// Rack order: category, then rarest first, then newest.
+const catKeys = Object.keys(CATS), rank = w => RARITIES.indexOf(w.rarity);
+const all = () => [...rack, ...STARTERS].sort((a, b) => catKeys.indexOf(a.category) - catKeys.indexOf(b.category) || rank(b) - rank(a));
+const badge = (el, w) => { el.className = 'rar r' + (w.rarity || 'x'); el.textContent = w.rarity || '?'; el.title = w.rarity ? `Rarity ${w.rarity}` : 'Not rated yet'; return el; };
+const spent = w => !!CATS[w.category].once && live.get(w.id)?.ammo <= 0;
 const live = new Map(); // ammo and cooldowns, per weapon
 const rt = w => live.get(w.id) || (live.set(w.id, { ammo: w.mag, rel: 0, cd: 0, ab: 0 }), live.get(w.id));
 
 function drawRack() {
   const list = all(); $('racktitle').textContent = `Your rack (${list.length})`;
-  $('rack').replaceChildren(...list.map(w => {
+  const card = w => {
     const b = document.createElement('button'), c = document.createElement('canvas'), s = document.createElement('span');
-    b.type = 'button'; b.dataset.id = w.id; c.width = 220; c.height = 110; drawArt(c, w.art); s.textContent = w.name; b.append(c, s); b.onclick = () => equip(w); return b;
-  })); mark();
+    b.type = 'button'; b.dataset.id = w.id; c.width = 220; c.height = 110; drawArt(c, w.art); s.textContent = w.name; b.append(c, badge(document.createElement('em'), w), s); b.onclick = () => equip(w); return b;
+  };
+  $('rack').replaceChildren(...catKeys.flatMap(k => {
+    const l = list.filter(w => w.category === k); if (!l.length) return [];
+    const h = document.createElement('h4'), d = document.createElement('div'); h.textContent = `${CATS[k].name} (${l.length})`; d.append(...l.map(card)); return [h, d];
+  }));
+  $('rate').hidden = !rack.some(w => !w.rarity); mark();
 }
-function mark() { for (const b of $('rack').children) b.setAttribute('aria-pressed', b.dataset.id === cur.id); }
+function mark() { for (const b of $('rack').querySelectorAll('button')) { b.setAttribute('aria-pressed', b.dataset.id === cur.id); b.classList.toggle('spent', live.get(b.dataset.id)?.out === true); } }
 function equip(w) {
   cur = w; swing = null; beam = null; drawArt($('big'), w.art);
-  $('wname').textContent = w.name; $('wtag').textContent = w.tagline;
+  $('wname').textContent = w.name; $('wtag').textContent = w.tagline; $('wcat').textContent = CATS[w.category].name; badge($('wrar'), w);
   const d = dps(w), fmt = n => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : Math.round(n) + '';
-  const rows = [['Damage', Math.log10(d) / 4.2, fmt(d) + '/s'], ['Fire rate', w.rate / 14, w.rate.toFixed(1) + '/s'], ['Reach', w.range / 1000, w.exact ? 'All' : fmt(w.range)], ['Magazine', Math.log10(w.mag) / 2.3, w.mag + ''], ['Pays', payout(w) / 3, '×' + payout(w)]];
+  const rows = [['Damage', Math.log10(d) / 4.2, fmt(d) + '/s'], ['Fire rate', w.rate / 14, w.rate.toFixed(1) + '/s'], ['Reach', w.range / 1000, w.exact ? 'All' : fmt(w.range)], ['Ammo', CATS[w.category].inf ? 1 : Math.log10(w.mag) / 3, CATS[w.category].inf ? 'Endless' : w.mag + ''], ['Reload', CATS[w.category].inf ? 1 : CATS[w.category].once ? 0 : 1 - w.reload / 6, reloadWord(w)], ['Moving', w.move / 1.6, speedWord(w.move)], ['Pays', payout(w) / 3, '×' + payout(w)]];
   $('stats').replaceChildren(...rows.map(([n, v, t]) => {
     const r = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd'), i = document.createElement('i'), s = document.createElement('span');
     dt.textContent = n; s.textContent = t; i.style.width = clamp(v, .03, 1) * 100 + '%'; dd.append(i); r.append(dt, dd, s); return r;
@@ -40,7 +49,20 @@ function equip(w) {
   $('wfrom').textContent = `Typed: “${w.idea}”. Built by ${w.by}.`;
   $('abname').textContent = w.ability.name; $('scrap').hidden = STARTERS.includes(w); mark();
 }
-const cycle = n => { const l = all(); equip(l[(l.indexOf(cur) + n + l.length) % l.length]); };
+const cycle = n => { const l = all(); let i = l.indexOf(cur); do i = (i + n + l.length) % l.length; while (spent(l[i]) && l[i] !== cur); equip(l[i]); };
+let rating = false;
+$('rate').onclick = async () => {
+  if (rating) return; rating = true; $('rate').disabled = true; $('ratemsg').textContent = 'Claude is judging your older weapons.';
+  try {
+    const list = rack.filter(w => !w.rarity).slice(0, 80);
+    for (const a of await rateWithClaude(list)) {
+      const old = list[a.n], i = rack.indexOf(old); if (i < 0) continue;
+      const w = cleanWeapon({ ...old, category: a.category, rarity: a.rarity }, old.idea, old.by); w.id = old.id; rack[i] = w; live.delete(w.id); if (cur === old) cur = w;
+    }
+    saveRack(); equip(cur); drawRack(); $('ratemsg').textContent = '';
+  } catch (e) { $('ratemsg').textContent = e?.code === 'no_ai' ? 'Claude isn\'t reachable here, so they stay unrated.' : 'That didn\'t work. You can press it again.'; }
+  rating = false; $('rate').disabled = false;
+};
 $('scrap').onclick = () => { const i = rack.indexOf(cur); if (i < 0) return; scrapped = [cur, i]; rack.splice(i, 1); saveRack(); equip(all()[Math.min(i, all().length - 1)]); drawRack(); $('undo').hidden = false; };
 $('undo').onclick = () => { if (!scrapped) return; rack.splice(scrapped[1], 0, scrapped[0]); saveRack(); equip(scrapped[0]); drawRack(); scrapped = null; $('undo').hidden = true; };
 
@@ -52,7 +74,7 @@ function countWords() {
   if (w.length > MAX_WORDS) { el.value = w.slice(0, MAX_WORDS).join(' '); $('count').textContent = `20 of 20 words, that's the limit`; }
   else $('count').textContent = `${w.length} of ${MAX_WORDS} words`;
 }
-function addWeapon(w) { rack.unshift(w); saveRack(); equip(w); drawRack(); burst(P.x, P.y, w.color, 40); note(w.name); if (!storeOk) say('Built, but this browser is out of storage, so it will vanish when you close the page. Scrap a few to make room.'); }
+function addWeapon(w) { rack.unshift(w); saveRack(); equip(w); drawRack(); burst(P.x, P.y, w.color, 40); note(w.rarity ? `${w.rarity} rank: ${w.name}` : w.name); if (!storeOk) say('Built, but this browser is out of storage, so it will vanish when you close the page. Scrap a few to make room.'); }
 async function build(idea) {
   const me = job = new AbortController(), t0 = Date.now(); failedIdea = ''; $('fallback').hidden = true; $('go').textContent = 'Cancel';
   let n = 0; const tick = () => say(n ? `Drawing “${idea.slice(0, 40)}”, ${n} parts so far. Keep playing, it will land in your hands.` : `Claude is thinking about “${idea.slice(0, 40)}”, ${Math.round((Date.now() - t0) / 1000)}s`);
@@ -121,7 +143,7 @@ function spawn(kind) {
 }
 function newGame(from = 1) {
   foes = []; shots = []; pals = []; darts = []; zones = []; bits = []; texts = []; live.clear(); swing = beam = null; stop = barrage = 0; score = 0; wave = from;
-  Object.assign(P, { x: VW / 2, y: VH / 2, vx: 0, vy: 0, hp: 100, inv: 1.5, shield: 0 }); state = 'play'; startWave(); show();
+  Object.assign(P, { x: VW / 2, y: VH / 2, vx: 0, vy: 0, hp: 100, inv: 1.5, shield: 0 }); state = 'play'; startWave(); show(); mark();
 }
 function show() {
   const typing = document.activeElement === $('idea');
@@ -257,7 +279,7 @@ addEventListener('keydown', e => {
   if (c === 'KeyM' && !e.repeat) toggleMute();
   if (state !== 'play') return;
   if (/^Arrow|^Space/.test(c)) e.preventDefault();
-  if (!e.repeat) { if (c === 'Space') useAbility(); if (c === 'KeyQ') cycle(-1); if (c === 'KeyE') cycle(1); if (c === 'KeyR') { const s = rt(cur); if (s.ammo < cur.mag && !s.rel) s.rel = cur.reload; } }
+  if (!e.repeat) { if (c === 'Space') useAbility(); if (c === 'KeyQ') cycle(-1); if (c === 'KeyE') cycle(1); if (c === 'KeyR') { const s = rt(cur); if (s.ammo < cur.mag && !s.rel && !CATS[cur.category].once) s.rel = cur.reload; } }
   keys.add(c);
 });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', release);
@@ -280,7 +302,7 @@ const nearest = (o, max = 1e9) => { let b = null, d = max; for (const e of foes)
 function update(dt) {
   clock += dt; const D = c => keys.has(c); let mx = (D('KeyD') || D('ArrowRight')) - (D('KeyA') || D('ArrowLeft')), my = (D('KeyS') || D('ArrowDown')) - (D('KeyW') || D('ArrowUp'));
   if (stickL) { mx = stickL.dx / 45; my = stickL.dy / 45; } const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
-  P.vx += (mx * 250 - P.vx) * Math.min(1, dt * 11); P.vy += (my * 250 - P.vy) * Math.min(1, dt * 11);
+  P.vx += (mx * 250 * cur.move - P.vx) * Math.min(1, dt * 11); P.vy += (my * 250 * cur.move - P.vy) * Math.min(1, dt * 11);
   P.x = clamp(P.x + P.vx * dt, 24, VW - 24); P.y = clamp(P.y + P.vy * dt, 52, VH - 30); P.walk += Math.hypot(P.vx, P.vy) * dt * .06; P.inv -= dt; P.shield -= dt; kick = Math.max(0, kick - dt * 9);
 
   let firing = ptr.down;
@@ -290,8 +312,10 @@ function update(dt) {
 
   const w = cur, s = rt(w); for (const [, q] of live) { q.cd -= dt; q.ab = Math.max(0, q.ab - dt); if (q.rel > 0) { q.rel -= dt; if (q.rel <= 0) { q.rel = 0; q.full = true; } } if (q.full) { q.full = false; q.ammo = Infinity; } }
   if (s.ammo === Infinity) s.ammo = w.mag;
-  if (s.ammo <= 0 && !s.rel) s.rel = w.reload;
-  if (firing && !s.rel && s.cd <= 0 && s.ammo > 0) { s.cd = 1 / w.rate; s.ammo--; trigger(w, gunAngle(w)); }
+  const rule = CATS[w.category];
+  if (rule.once) { s.rel = 0; if (s.ammo <= 0) { s.out = true; cycle(1); note('Out of bullets'); } } // one-time bullets: gone until the next run
+  else if (s.ammo <= 0 && !s.rel) s.rel = w.reload;
+  if (firing && !s.rel && s.cd <= 0 && s.ammo > 0) { s.cd = 1 / w.rate; if (!rule.inf) s.ammo--; trigger(w, gunAngle(w)); }
   if (barrage > 0) { const n = Math.floor(barrage / .08); barrage -= dt; if (Math.floor(barrage / .08) !== n) { const a = clock * 9; if (w.mode === 'melee' || w.mode === 'beam') { for (let i = 0; i < 3; i++) shoot({ ...w, mode: 'shot', count: 1, speed: 600, range: 500 }, P.x, P.y, a + i * T / 3, 300); } else for (let i = 0; i < 3; i++) shoot({ ...w, count: 1 }, P.x, P.y, a + i * T / 3, 250); } }
   if (swing && (swing.t += dt) > swing.len + .1) swing = null;
 
@@ -421,7 +445,8 @@ function render() {
 let MENU = [];
 function hud() {
   const s = rt(cur); $('hpbar').style.transform = `scaleX(${P.hp / 100})`; $('hptext').textContent = Math.ceil(P.hp); $('wave').textContent = `Wave ${wave}`; $('score').textContent = score.toLocaleString();
-  $('ammo').textContent = s.rel ? 'Reloading' : `${s.ammo === Infinity ? cur.mag : s.ammo} / ${cur.mag}`; $('abfill').style.transform = `scaleX(${1 - s.ab / cur.ability.cooldown})`; $('ability').classList.toggle('ready', s.ab <= 0);
+  const rule = CATS[cur.category];
+  $('ammo').textContent = rule.inf ? 'Endless' : rule.once ? (s.ammo > 0 ? `${s.ammo} left` : 'Out of bullets') : s.rel ? 'Reloading' : `${s.ammo === Infinity ? cur.mag : s.ammo} / ${cur.mag}`; $('abfill').style.transform = `scaleX(${1 - s.ab / cur.ability.cooldown})`; $('ability').classList.toggle('ready', s.ab <= 0);
 }
 function size() {
   const b = $('arena').getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); if (b.width < 2 || b.height < 2) return; const ow = VW, oh = VH; S = Math.sqrt(b.width * b.height / (900 * 620)); VW = b.width / S; VH = b.height / S; cv.width = Math.round(b.width * d); cv.height = Math.round(b.height * d); paintFloor();
