@@ -40,8 +40,9 @@ function guessCat(r, idea) {
   return r.rate >= 6 ? 'autofire' : 'pistol';
 }
 const EFFECTS = {
-  burn: 'sets things on fire', freeze: 'freezes', shock: 'arcs to neighbours', poison: 'poisons', pull: 'drags things in',
-  heal: 'heals you on hit', split: 'splits on impact', shrink: 'shrinks targets', confuse: 'makes them wander off', reset: 'sends them back to where they started',
+  burn: 'burns for 5% health a second', poison: 'poisons (20% slower, 10% weaker, 3% health a second)', freeze: 'freezes solid', stun: 'knocks back and stuns',
+  knockback: 'sends things flying', ricochet: 'ricochets between targets', heal: 'steals life', blackhole: 'opens little black holes', radioactive: 'makes targets blow up after 20 seconds',
+  shock: 'arcs to neighbours', pull: 'drags things in', split: 'splits on impact', shrink: 'shrinks targets', confuse: 'makes them wander off', reset: 'sends them back to where they started',
 };
 const ABILITIES = {
   nova: 'a blast all around you', blackhole: 'a black hole at your aim', timestop: 'freezes every enemy', barrage: 'fires in every direction',
@@ -73,6 +74,8 @@ DRAWING. Each shape is {"d":"SVG path data","f":"#hex" or ["#top","#bottom"] or 
 CATEGORY. ${CAT_RULES} Pick the best fit; anything goes somewhere.
 
 RARITY. ${RARITY_RULES}
+
+STATUSES for "effects", p is strength: ${Object.entries(EFFECTS).map(([k, v]) => `${k} ${v}`).join('; ')}. Choose the ones that suit the idea.
 
 MECHANICS. Modes allowed per category: ${Object.entries(CATS).map(([k, c]) => k + ' ' + c.modes.join('/')).join('; ')}. shot: flies straight. lob: arcs and explodes where aimed. beam: instant piercing ray. melee: swing, spread is the arc, range is the reach (70-220). minion: launches little helpers that chase enemies.
 Guns (pistol, autofire, heavy, sniper, minigun) and beams are perfectly accurate: they always get spread 0 and full range, and count puts its shots side by side. Give weapons funny flaws other than bad aim. Only explosives, throwables and minions may scatter.
